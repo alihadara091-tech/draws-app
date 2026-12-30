@@ -12,15 +12,13 @@ create function auth.uid() returns uuid language sql as $$select current_setting
 grant usage on schema auth to authenticated;
 `);
 await apply('001_profiles');
-// Fixtures pending 002 and 003
+await apply('002_products');
+await apply('003_draws');
 await db.exec(`
 insert into auth.users(id) values('${id}'),('${admin}');
 update profiles set role='admin' where id='${admin}';
-create table products(id uuid primary key);
-create policy products_select_admin on products for select using(false);
-create table draws(id uuid primary key,title text,status text,created_at timestamptz,draw_date timestamptz,max_tickets int,ticket_price numeric,winner_ticket_id uuid);
-create policy draws_select_admin on draws for select using(false);
-insert into draws values('${id}','Test','open',now(),null,2,50);
+insert into products(id,name) values('${id}','Test');
+insert into draws(id,product_id,title,status,max_tickets,ticket_price) values('${id}','${id}','Test','open',2,50);
 `);
 for(const file of ['004_tickets','005_payments','006_audit_log','007_rls_helpers','008_rpc_functions','010_winner_display','011_fix_admin_policies']) await apply(file);
 await db.exec('grant select,insert,update on all tables in schema public to authenticated');
@@ -50,7 +48,21 @@ assert.equal(Number((await db.query('select * from finance_report()')).rows[0].p
 await db.exec("set test.uid='"+id+"'");
 assert.equal((await db.query('select * from notifications')).rows.length,4);
 await assert.rejects(db.exec('select run_due_draws()'),/permission denied/);
-await db.exec("reset role; insert into draws(id,title,status,draw_date,max_tickets,ticket_price) values(gen_random_uuid(),'auto','open',null,1,50); select buy_ticket(id,'Ali','iban',null) from draws where status='open'; set test.uid='"+admin+"'; select confirm_payment(id,ticket_id) from payments where status='pending'; select run_due_draws()");
+await db.exec("reset role; insert into draws(id,product_id,title,status,draw_date,max_tickets,ticket_price) values(gen_random_uuid(),'"+id+"','auto','open',null,1,50); select buy_ticket(id,'Ali','iban',null) from draws where status='open'; set test.uid='"+admin+"'; select confirm_payment(id,ticket_id) from payments where status='pending'; select run_due_draws()");
 assert.equal((await db.query("select * from draws where status='drawn'")).rows.length,2);
+await db.exec(`
+    insert into draws(product_id,title,status,max_tickets,ticket_price)
+    values('${id}','deadline','open',100,50);
+    select buy_ticket(id,'Ali','iban',null) from draws where status='open';
+    select buy_ticket(id,'Ali','iban',null) from draws where status='open';
+    select confirm_payment(id,ticket_id) from payments where status='pending' limit 1;
+    update draws set draw_date=now() where title='deadline';
+    select run_due_draws();
+`);
+const status = async () => (await db.query("select status from draws where title='deadline'")).rows[0].status;
+assert.equal(await status(),'open');
+await db.exec("select reject_payment(id) from payments where status='pending'; select run_due_draws()");
+assert.equal(await status(),'drawn');
+await apply('dev/009_seed_dev');
 await db.close();
 console.log('PASS');
