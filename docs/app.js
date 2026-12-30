@@ -1,0 +1,585 @@
+// ============================================
+// app.js - منطق التطبيق (مع تحسينات الفائز + قسائمي)
+// ============================================
+
+const cfg = window.APP_CONFIG;
+const supabaseClient = supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_KEY);
+
+let currentUser = null;
+let currentProfile = null;
+let currentDraw = null;
+
+const $ = (id) => document.getElementById(id);
+const loadingEl = $('loading');
+const authScreen = $('auth-screen');
+const drawsScreen = $('draws-screen');
+const detailScreen = $('draw-detail-screen');
+const adminScreen = $('admin-screen');
+const myTicketsScreen = $('my-tickets-screen');
+
+const authForm = $('auth-form');
+const emailInput = $('email');
+const passwordInput = $('password');
+const authSubmit = $('auth-submit');
+const authError = $('auth-error');
+const toggleText = $('toggle-text');
+const toggleLink = $('toggle-auth-mode');
+
+let authMode = 'login';
+
+const ticketStatusLabels = {
+    'pending_payment': '⏳ قيد المراجعة',
+    'confirmed': '✅ مؤكدة',
+    'rejected': '❌ مرفوضة',
+    'cancelled': '🚫 ملغاة',
+    'winner': '🏆 فائزة'
+};
+
+function showScreen(el) {
+    [loadingEl, authScreen, drawsScreen, detailScreen, adminScreen, myTicketsScreen].forEach(s => s.classList.add('hidden'));
+    el.classList.remove('hidden');
+}
+
+function showError(msg) {
+    authError.textContent = msg;
+    authError.classList.remove('hidden');
+}
+
+function hideError() {
+    authError.classList.add('hidden');
+}
+
+function generatePaymentReference(drawId) {
+    const shortDraw = drawId.slice(0, 8).toUpperCase();
+    const random = Math.random().toString(36).substring(2, 8).toUpperCase();
+    return 'DRW-' + shortDraw + '-' + random;
+}
+
+toggleLink.addEventListener('click', (e) => {
+    e.preventDefault();
+    authMode = authMode === 'login' ? 'signup' : 'login';
+    authSubmit.textContent = authMode === 'login' ? 'تسجيل الدخول' : 'إنشاء حساب';
+    toggleText.textContent = authMode === 'login' ? 'ما عندك حساب؟' : 'عندك حساب؟';
+    toggleLink.textContent = authMode === 'login' ? 'إنشاء حساب' : 'تسجيل الدخول';
+    hideError();
+});
+
+authForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    hideError();
+    authSubmit.disabled = true;
+    authSubmit.textContent = 'جاري...';
+
+    const email = emailInput.value.trim();
+    const password = passwordInput.value;
+
+    try {
+        if (authMode === 'login') {
+            const { error } = await supabaseClient.auth.signInWithPassword({ email, password });
+            if (error) throw error;
+        } else {
+            const { error } = await supabaseClient.auth.signUp({ email, password });
+            if (error) throw error;
+            alert('تم إنشاء الحساب! تحقق من بريدك للتأكيد، ثم سجّل الدخول.');
+            authMode = 'login';
+            authSubmit.textContent = 'تسجيل الدخول';
+            toggleText.textContent = 'ما عندك حساب؟';
+            toggleLink.textContent = 'إنشاء حساب';
+            authSubmit.disabled = false;
+            return;
+        }
+    } catch (err) {
+        showError(err.message || 'حدث خطأ');
+    } finally {
+        authSubmit.disabled = false;
+        authSubmit.textContent = authMode === 'login' ? 'تسجيل الدخول' : 'إنشاء حساب';
+    }
+});
+
+$('logout-btn').addEventListener('click', async () => {
+    await supabaseClient.auth.signOut();
+    currentUser = null;
+    currentProfile = null;
+    showScreen(authScreen);
+});
+
+async function loadDraws() {
+    const list = $('draws-list');
+    const empty = $('draws-empty');
+    list.innerHTML = '';
+    empty.classList.add('hidden');
+
+    const { data, error } = await supabaseClient
+        .from('draws')
+        .select('id, title, description, ticket_price, max_tickets, draw_date, status, winner_ticket_number, winner_sender_name')
+        .in('status', ['open', 'closed', 'drawn'])
+        .order('created_at', { ascending: false });
+
+    if (error) {
+        console.error(error);
+        empty.textContent = 'خطأ: ' + (error.message || JSON.stringify(error));
+        empty.classList.remove('hidden');
+        return;
+    }
+
+    if (!data || data.length === 0) {
+        empty.classList.remove('hidden');
+        return;
+    }
+
+    data.forEach(draw => {
+        const card = document.createElement('div');
+        card.className = 'card';
+        const isDrawn = draw.status === 'drawn';
+        card.innerHTML = `
+            <h3>${draw.title}</h3>
+            <p>${draw.description || ''}</p>
+            <p>سعر القسيمة: ${draw.ticket_price} ₺</p>
+            <p>الحالة: ${draw.status}</p>
+            ${isDrawn ? `<p style="color:#fbbf24">🏆 الفائز: قسيمة #${draw.winner_ticket_number || '؟'} - ${draw.winner_sender_name || '؟'}</p>` : ''}
+        `;
+        card.addEventListener('click', () => openDrawDetail(draw.id));
+        list.appendChild(card);
+    });
+}
+
+async function openDrawDetail(drawId) {
+    showScreen(detailScreen);
+    $('draw-title').textContent = 'جاري التحميل...';
+    $('draw-detail-content').innerHTML = '';
+
+    const { data, error } = await supabaseClient
+        .from('draws')
+        .select('*')
+        .eq('id', drawId)
+        .single();
+
+    if (error) {
+        $('draw-detail-content').innerHTML = '<p class="error">خطأ: ' + (error.message || JSON.stringify(error)) + '</p>';
+        return;
+    }
+
+    currentDraw = data;
+    const canBuy = data.status === 'open' || data.status === 'closed';
+    const isDrawn = data.status === 'drawn';
+
+    $('draw-title').textContent = data.title;
+    $('draw-detail-content').innerHTML = `
+        <div class="card">
+            <h3>${data.title}</h3>
+            <p>${data.description || ''}</p>
+            <p>سعر القسيمة: ${data.ticket_price} ₺</p>
+            <p>الحد الأقصى للقسائم: ${data.max_tickets || 'غير محدود'}</p>
+            <p>تاريخ السحب: ${data.draw_date || 'غير محدد'}</p>
+            <p>الجائزة: ${data.prize_description || 'غير محددة'}</p>
+            <p>الحالة: ${data.status}</p>
+            ${isDrawn ? `
+                <div class="success-box" style="margin-top:12px">
+                    <strong>🏆 الفائز</strong>
+                    <p>رقم القسيمة: ${data.winner_ticket_number || 'غير محدد'}</p>
+                    <p>الاسم: ${data.winner_sender_name || 'غير محدد'}</p>
+                </div>
+            ` : ''}
+            ${canBuy ? `<button id="buy-ticket-btn" class="btn-primary">شراء قسيمة</button>` : ''}
+        </div>
+    `;
+
+    if (canBuy) {
+        $('buy-ticket-btn').addEventListener('click', () => showBuyForm(data));
+    }
+}
+
+function showBuyForm(draw) {
+    $('draw-title').textContent = 'شراء قسيمة';
+    $('draw-detail-content').innerHTML = `
+        <div class="card">
+            <h3>${draw.title}</h3>
+            <p>سعر القسيمة: ${draw.ticket_price} ₺</p>
+
+            <div class="section">
+                <label>اسم المُحوِّل</label>
+                <input type="text" id="sender-name" placeholder="الاسم كما يظهر في التحويل" required>
+            </div>
+
+            <div class="section">
+                <label>طريقة الدفع</label>
+                <select id="payment-method">
+                    <option value="kolay_adres">Kolay Adres</option>
+                    <option value="iban">IBAN</option>
+                </select>
+            </div>
+
+            <div class="section">
+                <label>ملاحظة (اختياري)</label>
+                <textarea id="transfer-note" placeholder="أي ملاحظة للتحويل"></textarea>
+            </div>
+
+            <button id="confirm-buy-btn" class="btn-primary">تأكيد الشراء</button>
+            <button id="cancel-buy-btn" class="btn-secondary" style="margin-top:8px;width:100%">إلغاء</button>
+        </div>
+    `;
+
+    $('cancel-buy-btn').addEventListener('click', () => {
+        openDrawDetail(draw.id);
+    });
+
+    $('confirm-buy-btn').addEventListener('click', async () => {
+        const senderName = $('sender-name').value.trim();
+        const method = $('payment-method').value;
+        const note = $('transfer-note').value.trim();
+
+        if (!senderName) {
+            alert('الرجاء إدخال اسم المُحوِّل');
+            return;
+        }
+
+        $('confirm-buy-btn').disabled = true;
+        $('confirm-buy-btn').textContent = 'جاري...';
+
+        try {
+            const reference = generatePaymentReference(draw.id);
+
+            const { data: ticket, error: ticketError } = await supabaseClient
+                .from('tickets')
+                .insert({
+                    draw_id: draw.id,
+                    user_id: currentUser.id,
+                    ticket_number: Math.floor(Math.random() * 1000000) + 1,
+                    price: draw.ticket_price,
+                    status: 'pending_payment',
+                    payment_reference: reference,
+                    payment_method: method,
+                    sender_name: senderName,
+                    transfer_note: note || null
+                })
+                .select()
+                .single();
+
+            if (ticketError) throw ticketError;
+
+            const { error: paymentError } = await supabaseClient
+                .from('payments')
+                .insert({
+                    ticket_id: ticket.id,
+                    amount: draw.ticket_price,
+                    currency: 'TRY',
+                    method: method,
+                    reference: reference,
+                    status: 'pending'
+                });
+
+            if (paymentError) throw paymentError;
+
+            showPaymentInfo(draw, ticket, reference, method);
+        } catch (err) {
+            alert('خطأ: ' + (err.message || JSON.stringify(err)));
+            $('confirm-buy-btn').disabled = false;
+            $('confirm-buy-btn').textContent = 'تأكيد الشراء';
+        }
+    });
+}
+
+function showPaymentInfo(draw, ticket, reference, method) {
+    const info = cfg.PAYMENT_INFO || {};
+    const isKolay = method === 'kolay_adres';
+
+    $('draw-detail-content').innerHTML = `
+        <div class="card">
+            <div class="success-box">
+                <strong>✅ تم إنشاء القسيمة!</strong>
+                <p>رقم القسيمة: ${ticket.ticket_number}</p>
+                <p>المرجع: <strong>${reference}</strong></p>
+            </div>
+
+            <div class="info-box">
+                <strong>معلومات الدفع</strong>
+                ${isKolay
+                    ? `<p>Kolay Adres: ${info.kolay_adres || 'غير محدد'}</p>`
+                    : `<p>IBAN: ${info.iban || 'غير محدد'}</p>`
+                }
+                <p>اسم صاحب الحساب: ${info.account_name || 'غير محدد'}</p>
+                <p>المبلغ: ${draw.ticket_price} ₺</p>
+            </div>
+
+            <p style="margin-top:12px">قم بالتحويل ثم احفظ المرجع أعلاه. سنراجع الدفع قريباً.</p>
+
+            <button id="back-after-buy" class="btn-secondary" style="margin-top:12px;width:100%">رجوع للسحوبات</button>
+        </div>
+    `;
+
+    $('back-after-buy').addEventListener('click', () => {
+        showScreen(drawsScreen);
+        loadDraws();
+    });
+}
+
+// ============================================
+// صفحة "قسائمي"
+// ============================================
+
+$('open-tickets-btn').addEventListener('click', () => {
+    showScreen(myTicketsScreen);
+    loadMyTickets();
+});
+
+$('back-from-tickets').addEventListener('click', () => {
+    showScreen(drawsScreen);
+    loadDraws();
+});
+
+async function loadMyTickets() {
+    const list = $('my-tickets-list');
+    const empty = $('my-tickets-empty');
+    list.innerHTML = '';
+    empty.classList.add('hidden');
+
+    const { data, error } = await supabaseClient
+        .from('tickets')
+        .select(`
+            id, ticket_number, status, price, payment_reference, created_at,
+            draws(id, title, status)
+        `)
+        .eq('user_id', currentUser.id)
+        .order('created_at', { ascending: false });
+
+    if (error) {
+        empty.textContent = 'خطأ: ' + (error.message || JSON.stringify(error));
+        empty.classList.remove('hidden');
+        return;
+    }
+
+    if (!data || data.length === 0) {
+        empty.classList.remove('hidden');
+        return;
+    }
+
+    data.forEach(ticket => {
+        const card = document.createElement('div');
+        card.className = 'card';
+        const draw = ticket.draws || {};
+        card.innerHTML = `
+            <h3>قسيمة #${ticket.ticket_number}</h3>
+            <p>السحب: ${draw.title || 'غير محدد'}</p>
+            <p>السعر: ${ticket.price} ₺</p>
+            <p>الحالة: ${ticketStatusLabels[ticket.status] || ticket.status}</p>
+            ${ticket.payment_reference ? `<p>المرجع: ${ticket.payment_reference}</p>` : ''}
+        `;
+        list.appendChild(card);
+    });
+}
+
+// ============================================
+// لوحة المدير
+// ============================================
+
+$('open-admin-btn').addEventListener('click', () => {
+    showScreen(adminScreen);
+    loadAdminPanel();
+});
+
+$('back-from-admin').addEventListener('click', () => {
+    showScreen(drawsScreen);
+    loadDraws();
+});
+
+async function loadAdminPanel() {
+    await loadPendingPayments();
+    await loadAdminDraws();
+}
+
+async function loadPendingPayments() {
+    const list = $('pending-payments-list');
+    const empty = $('pending-payments-empty');
+    list.innerHTML = '';
+    empty.classList.add('hidden');
+
+    const { data, error } = await supabaseClient
+        .from('payments')
+        .select(`
+            id, amount, currency, method, reference, status, created_at,
+            tickets!inner(id, ticket_number, sender_name, price, draw_id)
+        `)
+        .eq('status', 'pending')
+        .order('created_at', { ascending: false });
+
+    if (error) {
+        empty.textContent = 'خطأ: ' + (error.message || JSON.stringify(error));
+        empty.classList.remove('hidden');
+        return;
+    }
+
+    if (!data || data.length === 0) {
+        empty.classList.remove('hidden');
+        return;
+    }
+
+    data.forEach(payment => {
+        const t = payment.tickets;
+        const card = document.createElement('div');
+        card.className = 'card';
+        card.innerHTML = `
+            <h3>دفعة #${payment.id.slice(0, 8)}</h3>
+            <p>المبلغ: ${payment.amount} ${payment.currency}</p>
+            <p>الطريقة: ${payment.method}</p>
+            <p>المرجع: ${payment.reference || 'غير محدد'}</p>
+            <p>اسم المُحوِّل: ${t.sender_name || 'غير محدد'}</p>
+            <p>رقم القسيمة: ${t.ticket_number}</p>
+            <div style="display:flex;gap:8px;margin-top:8px">
+                <button class="btn-primary" data-action="confirm" data-payment="${payment.id}" data-ticket="${t.id}" style="flex:1">تأكيد</button>
+                <button class="btn-secondary" data-action="reject" data-payment="${payment.id}" style="flex:1">رفض</button>
+            </div>
+        `;
+        list.appendChild(card);
+    });
+
+    document.querySelectorAll('[data-action="confirm"]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            btn.disabled = true;
+            btn.textContent = '...';
+            const paymentId = btn.dataset.payment;
+            const ticketId = btn.dataset.ticket;
+
+            const { error } = await supabaseClient.rpc('confirm_payment', {
+                p_payment_id: paymentId,
+                p_ticket_id: ticketId
+            });
+
+            if (error) {
+                alert('خطأ: ' + error.message);
+                btn.disabled = false;
+                btn.textContent = 'تأكيد';
+                return;
+            }
+
+            await loadPendingPayments();
+        });
+    });
+
+    document.querySelectorAll('[data-action="reject"]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            const reason = prompt('سبب الرفض (اختياري):') || null;
+            btn.disabled = true;
+            btn.textContent = '...';
+            const paymentId = btn.dataset.payment;
+
+            const { error } = await supabaseClient.rpc('reject_payment', {
+                p_payment_id: paymentId,
+                p_reason: reason
+            });
+
+            if (error) {
+                alert('خطأ: ' + error.message);
+                btn.disabled = false;
+                btn.textContent = 'رفض';
+                return;
+            }
+
+            await loadPendingPayments();
+        });
+    });
+}
+
+async function loadAdminDraws() {
+    const list = $('admin-draws-list');
+    list.innerHTML = '';
+
+    const { data, error } = await supabaseClient
+        .from('draws')
+        .select('*')
+        .order('created_at', { ascending: false });
+
+    if (error) {
+        list.innerHTML = '<p class="error">خطأ: ' + (error.message || JSON.stringify(error)) + '</p>';
+        return;
+    }
+
+    if (!data || data.length === 0) {
+        list.innerHTML = '<p class="empty">لا توجد سحوبات</p>';
+        return;
+    }
+
+    data.forEach(draw => {
+        const card = document.createElement('div');
+        card.className = 'card';
+        const canDraw = draw.status === 'open' || draw.status === 'closed';
+        const isDrawn = draw.status === 'drawn';
+        card.innerHTML = `
+            <h3>${draw.title}</h3>
+            <p>الحالة: ${draw.status}</p>
+            <p>سعر القسيمة: ${draw.ticket_price} ₺</p>
+            ${isDrawn ? `<p style="color:#fbbf24">🏆 الفائز: قسيمة #${draw.winner_ticket_number || '؟'} - ${draw.winner_sender_name || '؟'}</p>` : ''}
+            ${canDraw ? `<button class="btn-primary" data-draw="${draw.id}" style="margin-top:8px">إجراء السحب</button>` : ''}
+        `;
+        list.appendChild(card);
+    });
+
+    document.querySelectorAll('[data-draw]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            if (!confirm('هل أنت متأكد من إجراء السحب؟')) return;
+            btn.disabled = true;
+            btn.textContent = '...';
+
+            const drawId = btn.dataset.draw;
+
+            const { data: winnerId, error } = await supabaseClient.rpc('draw_winner', {
+                p_draw_id: drawId
+            });
+
+            if (error) {
+                alert('خطأ: ' + error.message);
+                btn.disabled = false;
+                btn.textContent = 'إجراء السحب';
+                return;
+            }
+
+            alert('تم اختيار الفائز! رقم القسيمة الفائزة: ' + winnerId);
+            await loadAdminDraws();
+        });
+    });
+}
+
+// ============================================
+
+$('back-to-draws').addEventListener('click', () => {
+    showScreen(drawsScreen);
+    loadDraws();
+});
+
+async function init() {
+    const { data: { session } } = await supabaseClient.auth.getSession();
+    if (!session) {
+        showScreen(authScreen);
+        return;
+    }
+
+    currentUser = session.user;
+
+    const { data: profile } = await supabaseClient
+        .from('profiles')
+        .select('*')
+        .eq('id', currentUser.id)
+        .single();
+
+    currentProfile = profile;
+
+    if (profile && profile.role === 'admin') {
+        $('open-admin-btn').classList.remove('hidden');
+    } else {
+        $('open-admin-btn').classList.add('hidden');
+    }
+
+    showScreen(drawsScreen);
+    loadDraws();
+}
+
+supabaseClient.auth.onAuthStateChange((event, session) => {
+    if (event === 'SIGNED_IN' && session) {
+        currentUser = session.user;
+        showScreen(drawsScreen);
+        loadDraws();
+    } else if (event === 'SIGNED_OUT') {
+        showScreen(authScreen);
+    }
+});
+
+init();
