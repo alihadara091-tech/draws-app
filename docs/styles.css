@@ -119,3 +119,17 @@ button:hover { background: #2563eb; }
     font-size: 12px;
     margin: 0;
 }
+body { background: radial-gradient(ellipse at top right,#153750,transparent 60%),#091321; line-height:1.65; overflow-wrap:anywhere }
+.screen { max-width:640px; padding-block:18px }
+#auth-screen, details { background:#132237; border:1px solid #30465f; border-radius:18px; padding:18px; margin-bottom:16px }
+#auth-screen { max-width:420px; margin-top:8vh; padding:28px }
+.app-header { flex-wrap:wrap; gap:12px }
+.header-buttons { gap:8px }
+.header-buttons .btn-secondary, select { min-height:44px; font-size:14px }
+select { width:100%; border:1px solid #465c76; background:#14263d; color:white; padding:8px; border-radius:10px; margin-bottom:12px }
+summary { cursor:pointer; color:#72ead6; font-weight:700 }
+details p, details form { margin-top:12px }
+#totals p, #messages p { border-top:1px solid #30465f; padding-top:10px }
+button:not(.btn-secondary) { background:#5eead4; color:#062c33; font-weight:700 }
+button:not(.btn-secondary):hover { background:#99f6e4 }
+:focus-visible { outline:3px solid #fbbf24; outline-offset:3px }

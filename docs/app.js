@@ -49,10 +49,8 @@ function hideError() {
     authError.classList.add('hidden');
 }
 
-function generatePaymentReference(drawId) {
-    const shortDraw = drawId.slice(0, 8).toUpperCase();
-    const random = Math.random().toString(36).substring(2, 8).toUpperCase();
-    return 'DRW-' + shortDraw + '-' + random;
+function available(draw) {
+    return draw.status === 'open' && (!draw.draw_date || Date.parse(draw.draw_date) > Date.now());
 }
 
 toggleLink.addEventListener('click', (e) => {
@@ -103,7 +101,9 @@ $('logout-btn').addEventListener('click', async () => {
     showScreen(authScreen);
 });
 
+let drawsRequest = 0;
 async function loadDraws() {
+    const request = ++drawsRequest;
     const list = $('draws-list');
     const empty = $('draws-empty');
     list.innerHTML = '';
@@ -115,6 +115,7 @@ async function loadDraws() {
         .in('status', ['open', 'closed', 'drawn'])
         .order('created_at', { ascending: false });
 
+    if (request !== drawsRequest) return;
     if (error) {
         console.error(error);
         empty.textContent = 'خطأ: ' + (error.message || JSON.stringify(error));
@@ -132,11 +133,11 @@ async function loadDraws() {
         card.className = 'card';
         const isDrawn = draw.status === 'drawn';
         card.innerHTML = `
-            <h3>${draw.title}</h3>
-            <p>${draw.description || ''}</p>
-            <p>سعر القسيمة: ${draw.ticket_price} ₺</p>
-            <p>الحالة: ${draw.status}</p>
-            ${isDrawn ? `<p style="color:#fbbf24">🏆 الفائز: قسيمة #${draw.winner_ticket_number || '؟'} - ${draw.winner_sender_name || '؟'}</p>` : ''}
+            <h3>${escapeText(draw.title)}</h3>
+            <p>${escapeText(draw.description || '')}</p>
+            <p>سعر القسيمة: ${escapeText(draw.ticket_price)} ₺</p>
+            <p>الحالة: ${escapeText(draw.status)}</p>
+            ${isDrawn ? `<p style="color:#fbbf24">🏆 الفائز: قسيمة #${escapeText(draw.winner_ticket_number || '؟')} - ${escapeText(draw.winner_sender_name || '؟')}</p>` : ''}
         `;
         card.addEventListener('click', () => openDrawDetail(draw.id));
         list.appendChild(card);
@@ -155,29 +156,29 @@ async function openDrawDetail(drawId) {
         .single();
 
     if (error) {
-        $('draw-detail-content').innerHTML = '<p class="error">خطأ: ' + (error.message || JSON.stringify(error)) + '</p>';
+        $('draw-detail-content').textContent = 'خطأ: ' + error.message;
         return;
     }
 
     currentDraw = data;
-    const canBuy = data.status === 'open' || data.status === 'closed';
+    const canBuy = available(data);
     const isDrawn = data.status === 'drawn';
 
     $('draw-title').textContent = data.title;
     $('draw-detail-content').innerHTML = `
         <div class="card">
-            <h3>${data.title}</h3>
-            <p>${data.description || ''}</p>
-            <p>سعر القسيمة: ${data.ticket_price} ₺</p>
-            <p>الحد الأقصى للقسائم: ${data.max_tickets || 'غير محدود'}</p>
-            <p>تاريخ السحب: ${data.draw_date || 'غير محدد'}</p>
-            <p>الجائزة: ${data.prize_description || 'غير محددة'}</p>
-            <p>الحالة: ${data.status}</p>
+            <h3>${escapeText(data.title)}</h3>
+            <p>${escapeText(data.description || '')}</p>
+            <p>سعر القسيمة: ${escapeText(data.ticket_price)} ₺</p>
+            <p>الحد الأقصى للقسائم: ${escapeText(data.max_tickets || 'غير محدود')}</p>
+            <p>تاريخ السحب: ${escapeText(data.draw_date || 'غير محدد')}</p>
+            <p>الجائزة: ${escapeText(data.prize_description || 'غير محددة')}</p>
+            <p>الحالة: ${escapeText(data.status)}</p>
             ${isDrawn ? `
                 <div class="success-box" style="margin-top:12px">
                     <strong>🏆 الفائز</strong>
-                    <p>رقم القسيمة: ${data.winner_ticket_number || 'غير محدد'}</p>
-                    <p>الاسم: ${data.winner_sender_name || 'غير محدد'}</p>
+                    <p>رقم القسيمة: ${escapeText(data.winner_ticket_number || 'غير محدد')}</p>
+                    <p>الاسم: ${escapeText(data.winner_sender_name || 'غير محدد')}</p>
                 </div>
             ` : ''}
             ${canBuy ? `<button id="buy-ticket-btn" class="btn-primary">شراء قسيمة</button>` : ''}
@@ -193,8 +194,8 @@ function showBuyForm(draw) {
     $('draw-title').textContent = 'شراء قسيمة';
     $('draw-detail-content').innerHTML = `
         <div class="card">
-            <h3>${draw.title}</h3>
-            <p>سعر القسيمة: ${draw.ticket_price} ₺</p>
+            <h3>${escapeText(draw.title)}</h3>
+            <p>سعر القسيمة: ${escapeText(draw.ticket_price)} ₺</p>
 
             <div class="section">
                 <label>اسم المُحوِّل</label>
@@ -237,40 +238,12 @@ function showBuyForm(draw) {
         $('confirm-buy-btn').textContent = 'جاري...';
 
         try {
-            const reference = generatePaymentReference(draw.id);
-
-            const { data: ticket, error: ticketError } = await supabaseClient
-                .from('tickets')
-                .insert({
-                    draw_id: draw.id,
-                    user_id: currentUser.id,
-                    ticket_number: Math.floor(Math.random() * 1000000) + 1,
-                    price: draw.ticket_price,
-                    status: 'pending_payment',
-                    payment_reference: reference,
-                    payment_method: method,
-                    sender_name: senderName,
-                    transfer_note: note || null
-                })
-                .select()
-                .single();
-
-            if (ticketError) throw ticketError;
-
-            const { error: paymentError } = await supabaseClient
-                .from('payments')
-                .insert({
-                    ticket_id: ticket.id,
-                    amount: draw.ticket_price,
-                    currency: 'TRY',
-                    method: method,
-                    reference: reference,
-                    status: 'pending'
-                });
-
-            if (paymentError) throw paymentError;
-
-            showPaymentInfo(draw, ticket, reference, method);
+            if (!available(draw)) throw new Error('انتهى موعد الشراء');
+            const {data: ticket, error} = await supabaseClient.rpc('buy_ticket', {
+                p_draw: draw.id, p_sender: senderName, p_method: method, p_note: note || null
+            }).single();
+            if (error) throw error;
+            showPaymentInfo(draw, ticket, ticket.payment_reference, method);
         } catch (err) {
             alert('خطأ: ' + (err.message || JSON.stringify(err)));
             $('confirm-buy-btn').disabled = false;
@@ -287,18 +260,18 @@ function showPaymentInfo(draw, ticket, reference, method) {
         <div class="card">
             <div class="success-box">
                 <strong>✅ تم إنشاء القسيمة!</strong>
-                <p>رقم القسيمة: ${ticket.ticket_number}</p>
-                <p>المرجع: <strong>${reference}</strong></p>
+                <p>رقم القسيمة: ${escapeText(ticket.ticket_number)}</p>
+                <p>المرجع: <strong>${escapeText(reference)}</strong></p>
             </div>
 
             <div class="info-box">
                 <strong>معلومات الدفع</strong>
                 ${isKolay
-                    ? `<p>Kolay Adres: ${info.kolay_adres || 'غير محدد'}</p>`
-                    : `<p>IBAN: ${info.iban || 'غير محدد'}</p>`
+                    ? `<p>Kolay Adres: ${escapeText(info.kolay_adres || 'غير محدد')}</p>`
+                    : `<p>IBAN: ${escapeText(info.iban || 'غير محدد')}</p>`
                 }
-                <p>اسم صاحب الحساب: ${info.account_name || 'غير محدد'}</p>
-                <p>المبلغ: ${draw.ticket_price} ₺</p>
+                <p>اسم صاحب الحساب: ${escapeText(info.account_name || 'غير محدد')}</p>
+                <p>المبلغ: ${escapeText(draw.ticket_price)} ₺</p>
             </div>
 
             <p style="margin-top:12px">قم بالتحويل ثم احفظ المرجع أعلاه. سنراجع الدفع قريباً.</p>
@@ -358,11 +331,11 @@ async function loadMyTickets() {
         card.className = 'card';
         const draw = ticket.draws || {};
         card.innerHTML = `
-            <h3>قسيمة #${ticket.ticket_number}</h3>
-            <p>السحب: ${draw.title || 'غير محدد'}</p>
-            <p>السعر: ${ticket.price} ₺</p>
-            <p>الحالة: ${ticketStatusLabels[ticket.status] || ticket.status}</p>
-            ${ticket.payment_reference ? `<p>المرجع: ${ticket.payment_reference}</p>` : ''}
+            <h3>قسيمة #${escapeText(ticket.ticket_number)}</h3>
+            <p>السحب: ${escapeText(draw.title || 'غير محدد')}</p>
+            <p>السعر: ${escapeText(ticket.price)} ₺</p>
+            <p>الحالة: ${escapeText(ticketStatusLabels[ticket.status] || ticket.status)}</p>
+            ${ticket.payment_reference ? `<p>المرجع: ${escapeText(ticket.payment_reference)}</p>` : ''}
         `;
         list.appendChild(card);
     });
@@ -418,15 +391,15 @@ async function loadPendingPayments() {
         const card = document.createElement('div');
         card.className = 'card';
         card.innerHTML = `
-            <h3>دفعة #${payment.id.slice(0, 8)}</h3>
-            <p>المبلغ: ${payment.amount} ${payment.currency}</p>
-            <p>الطريقة: ${payment.method}</p>
-            <p>المرجع: ${payment.reference || 'غير محدد'}</p>
-            <p>اسم المُحوِّل: ${t.sender_name || 'غير محدد'}</p>
-            <p>رقم القسيمة: ${t.ticket_number}</p>
+            <h3>دفعة #${escapeText(payment.id.slice(0, 8))}</h3>
+            <p>المبلغ: ${escapeText(payment.amount)} ${escapeText(payment.currency)}</p>
+            <p>الطريقة: ${escapeText(payment.method)}</p>
+            <p>المرجع: ${escapeText(payment.reference || 'غير محدد')}</p>
+            <p>اسم المُحوِّل: ${escapeText(t.sender_name || 'غير محدد')}</p>
+            <p>رقم القسيمة: ${escapeText(t.ticket_number)}</p>
             <div style="display:flex;gap:8px;margin-top:8px">
-                <button class="btn-primary" data-action="confirm" data-payment="${payment.id}" data-ticket="${t.id}" style="flex:1">تأكيد</button>
-                <button class="btn-secondary" data-action="reject" data-payment="${payment.id}" style="flex:1">رفض</button>
+                <button class="btn-primary" data-action="confirm" data-payment="${escapeText(payment.id)}" data-ticket="${escapeText(t.id)}" style="flex:1">تأكيد</button>
+                <button class="btn-secondary" data-action="reject" data-payment="${escapeText(payment.id)}" style="flex:1">رفض</button>
             </div>
         `;
         list.appendChild(card);
@@ -452,6 +425,7 @@ async function loadPendingPayments() {
             }
 
             await loadPendingPayments();
+            if ($('report').open) loadReport();
         });
     });
 
@@ -475,6 +449,7 @@ async function loadPendingPayments() {
             }
 
             await loadPendingPayments();
+            if ($('report').open) loadReport();
         });
     });
 }
@@ -489,7 +464,7 @@ async function loadAdminDraws() {
         .order('created_at', { ascending: false });
 
     if (error) {
-        list.innerHTML = '<p class="error">خطأ: ' + (error.message || JSON.stringify(error)) + '</p>';
+        list.textContent = 'خطأ: ' + error.message;
         return;
     }
 
@@ -504,11 +479,11 @@ async function loadAdminDraws() {
         const canDraw = draw.status === 'open' || draw.status === 'closed';
         const isDrawn = draw.status === 'drawn';
         card.innerHTML = `
-            <h3>${draw.title}</h3>
-            <p>الحالة: ${draw.status}</p>
-            <p>سعر القسيمة: ${draw.ticket_price} ₺</p>
-            ${isDrawn ? `<p style="color:#fbbf24">🏆 الفائز: قسيمة #${draw.winner_ticket_number || '؟'} - ${draw.winner_sender_name || '؟'}</p>` : ''}
-            ${canDraw ? `<button class="btn-primary" data-draw="${draw.id}" style="margin-top:8px">إجراء السحب</button>` : ''}
+            <h3>${escapeText(draw.title)}</h3>
+            <p>الحالة: ${escapeText(draw.status)}</p>
+            <p>سعر القسيمة: ${escapeText(draw.ticket_price)} ₺</p>
+            ${isDrawn ? `<p style="color:#fbbf24">🏆 الفائز: قسيمة #${escapeText(draw.winner_ticket_number || '؟')} - ${escapeText(draw.winner_sender_name || '؟')}</p>` : ''}
+            ${canDraw ? `<button class="btn-primary" data-draw="${escapeText(draw.id)}" style="margin-top:8px">إجراء السحب</button>` : ''}
         `;
         list.appendChild(card);
     });
@@ -545,8 +520,26 @@ $('back-to-draws').addEventListener('click', () => {
     loadDraws();
 });
 
+function escapeText(value) {
+    const span = document.createElement('span');
+    span.textContent = value ?? '';
+    return span.innerHTML.replaceAll('"', '&quot;');
+}
+
+let generation = 0;
 async function init() {
+    const version = ++generation;
     const { data: { session } } = await supabaseClient.auth.getSession();
+    if (generation !== version) return;
+    currentProfile = null;
+    currentUser = null;
+    $('open-admin-btn').classList.add('hidden');
+    for (const id of ['messages','totals','cost-draw','pending-payments-list','admin-draws-list','my-tickets-list','draw-detail-content']) $(id).replaceChildren();
+    $('expense').hidden = true;
+    $('report').open = $('inbox').open = false;
+    authForm.reset();
+    $('expense').reset();
+    $('broadcast').reset();
     if (!session) {
         showScreen(authScreen);
         return;
@@ -560,6 +553,7 @@ async function init() {
         .eq('id', currentUser.id)
         .single();
 
+    if (version !== generation) return;
     currentProfile = profile;
 
     if (profile && profile.role === 'admin') {
@@ -573,12 +567,9 @@ async function init() {
 }
 
 supabaseClient.auth.onAuthStateChange((event, session) => {
-    if (event === 'SIGNED_IN' && session) {
-        currentUser = session.user;
-        showScreen(drawsScreen);
-        loadDraws();
-    } else if (event === 'SIGNED_OUT') {
-        showScreen(authScreen);
+    if (event === 'SIGNED_OUT' || (event === 'SIGNED_IN' && session?.user.id !== currentUser?.id)) {
+        showScreen(loadingEl);
+        setTimeout(init, 0);
     }
 });
 

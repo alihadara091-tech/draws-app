@@ -37,6 +37,7 @@
                 <button id="logout-btn" class="btn-secondary">خروج</button>
             </div>
         </header>
+        <details id="inbox"><summary>الإشعارات</summary><div id="messages" aria-live="polite"></div></details>
         <div id="draws-list" class="list"></div>
         <p id="draws-empty" class="empty hidden">لا توجد سحوبات متاحة حالياً</p>
     </div>
@@ -64,6 +65,19 @@
             <h2>لوحة المدير</h2>
         </header>
 
+        <details><summary>إرسال إشعار للجميع</summary>
+            <form id="broadcast"><input id="message" aria-label="نص الإشعار" required maxlength="500" placeholder="نص الإشعار"><button>إرسال</button></form>
+        </details>
+        <details id="report"><summary>التقرير المالي والمصاريف</summary>
+            <p>الربح التقديري = التحويلات المؤكدة − المصاريف المسجلة بالليرة التركية</p>
+            <div id="totals" aria-live="polite"></div>
+            <form id="expense" hidden>
+                <select id="cost-draw" required aria-label="السحب"></select>
+                <input id="description" required maxlength="160" placeholder="وصف المصروف" aria-label="وصف المصروف">
+                <input id="amount" type="number" required min="0.01" step="0.01" placeholder="المبلغ ₺" aria-label="المبلغ">
+                <button>تسجيل المصروف</button>
+            </form>
+        </details>
         <h3 style="margin-top:16px;margin-bottom:8px">الدفعات المعلقة</h3>
         <div id="pending-payments-list" class="list"></div>
         <p id="pending-payments-empty" class="empty hidden">لا توجد دفعات معلقة</p>
@@ -74,5 +88,6 @@
 
     <script src="config.js"></script>
     <script src="app.js"></script>
+    <script src="dashboard.js"></script>
 </body>
 </html>
