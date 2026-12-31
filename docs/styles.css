@@ -143,3 +143,15 @@ input[type=checkbox] { width:auto }
 progress { width:100%; accent-color:#f5cb74; margin-top:10px }
 .card[role=button] { border-inline-start:3px solid #eec774 }
 form button { margin-top:12px }
+#draws-list .card { background:linear-gradient(130deg,#192f49,#122035); padding:20px; border-radius:20px; box-shadow:0 8px 20px #0002 }
+#draws-list .card h3 { font-size:21px }
+#draws-list .card p,.card p { color:#c0d0e4; line-height:1.8 }
+#draws-list .card img { margin-bottom:14px; background:#091321 }
+.header-buttons { width:100%; display:grid; grid-template-columns:repeat(auto-fit,minmax(70px,1fr)); gap:6px }
+.header-buttons .btn-secondary { padding:6px; background:#203955; border:1px solid #40546d }
+#winners[aria-pressed=true] { color:#f5cb74; border-color:#f5cb74 }
+#profiles,#audit_log { max-height:55vh; overflow:auto }
+#install { margin:10px auto; }
+#install:not([hidden]) { display:block }
+input[type=file] { padding:8px; font-size:14px }
+.card img[alt="صورة الإيصال"] { max-height:none }

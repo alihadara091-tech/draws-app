@@ -66,5 +66,25 @@ assert.equal(await status(),'drawn');
 await apply('dev/009_seed_dev');
 await db.exec("set role authenticated; select manage_draw(id,'open',title,ticket_price,max_tickets,draw_date,prize_description) from draws where status='draft'");
 assert.equal((await db.query("select * from draws where status='open'")).rows.length,1);
+await db.exec('reset role');
+await apply('017_orders');
+await apply('020_pending');
+const order = "select * from buy_order((select id from draws where status='open'),'Ali','iban',null,3,'"+id+"')";
+await db.exec("set role authenticated; select pause_purchases('"+id+"',true);set test.uid='"+id+"'");
+await assert.rejects(db.query(order),/موقوف/);
+await db.exec("set test.uid='"+admin+"';select pause_purchases('"+id+"',false);set test.uid='"+id+"'");
+for (let i=0;i<2;i++) {
+    const rows = (await db.query(order)).rows;
+    assert.equal(rows.length,3);
+    assert.equal(new Set(rows.map(r=>r.reference)).size,1);
+}
+const review = "select review_order('"+id+"',true,null)";
+await assert.rejects(db.query(review),/Forbidden/);
+await db.exec("set test.uid='"+admin+"'");
+const pendingOrders = (await db.query('select * from pending_orders()')).rows;
+assert.equal(Number(pendingOrders.find(o=>o.order_id===id).amount),150);
+await db.query(review);
+await assert.rejects(db.query(review),/pending/);
+assert.equal((await db.query("select * from payments where order_id='"+id+"' and status='confirmed'")).rows.length,3);
 await db.close();
 console.log('PASS');

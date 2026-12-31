@@ -54,6 +54,7 @@ async function catalog() {
     $('draw-id').onchange();
 }
 $('product-id').onchange = () => {
+    $('photo').value = '';
     const p = products.find(item => item.id === $('product-id').value);
     $('name').value = p?.name ?? '';
     $('description-product').value = p?.description ?? '';
@@ -96,7 +97,14 @@ function handleSave(form,save) {
         } finally { button.disabled = false; }
     };
 }
-handleSave(productForm,() => {
+handleSave(productForm,async () => {
+    if ($('photo').files.length) {
+        const path=crypto.randomUUID()+'.jpg';
+        try { await uploadPhoto($('photo').files[0],'draw-products',path); }
+        catch(error) { return {error}; }
+        $('image-url').value=supabaseClient.storage.from('draw-products').getPublicUrl(path).data.publicUrl;
+        $('photo').value='';
+    }
     const id = $('product-id').value;
     const row = {name:$('name').value.trim(),description:$('description-product').value,
         image_url:$('image-url').value || null,active:$('active').checked};

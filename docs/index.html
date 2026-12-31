@@ -3,12 +3,16 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="apple-touch-icon" href="icon-192.png">
+    <meta name="theme-color" content="#132237">
     <title>تطبيق القسائم والسحوبات</title>
     <link rel="stylesheet" href="styles.css">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
     <aside>نسخة تجريبية · لا ترسل أي تحويل بنكي</aside>
+    <button class="btn-secondary" hidden id="install">تثبيت التطبيق</button>
     <div id="loading" class="screen">
         <div class="spinner"></div>
         <p>جاري التحميل...</p>
@@ -32,14 +36,15 @@
 
     <div id="draws-screen" class="screen hidden">
         <header class="app-header">
-            <h2>السحوبات والنتائج</h2>
+            <h2 id="listing">السحوبات والنتائج</h2>
             <div class="header-buttons">
+                <button class="btn-secondary" id="winners" aria-pressed="false">الفائزون</button>
                 <button id="open-tickets-btn" class="btn-secondary">قسائمي</button>
                 <button id="open-admin-btn" class="btn-secondary hidden">لوحة المدير</button>
                 <button id="logout-btn" class="btn-secondary">خروج</button>
             </div>
         </header>
-        <details id="inbox"><summary>الإشعارات</summary><div id="messages" aria-live="polite"></div></details>
+        <details id="inbox"><summary>الإشعارات</summary><button id="push-toggle">تفعيل إشعارات الهاتف</button><div id="messages" aria-live="polite"></div></details>
         <div id="draws-list" class="list"></div>
         <p id="draws-empty" class="empty hidden">لا توجد سحوبات متاحة حالياً</p>
     </div>
@@ -72,6 +77,7 @@
                 <label>المنتج<select id="product-id"></select></label>
                 <label>الاسم<input id="name" required pattern=".*\S.*"></label>
                 <label>الوصف<input id="description-product"></label>
+                <label>صورة من الهاتف<input type="file" id="photo" accept="image/*"></label>
                 <label>رابط الصورة<input id="image-url" type="url" pattern="https://.+" dir="ltr"></label>
                 <label><input type="checkbox" id="active" checked> منتج نشط</label>
                 <button>حفظ المنتج</button>
@@ -91,6 +97,8 @@
                 <button>حفظ السحب</button>
             </form>
         </details>
+        <details><summary>المستخدمون · آخر 100 حساب</summary><div id="profiles"></div></details>
+        <details><summary>سجل العمليات · آخر 100 عملية</summary><div id="audit_log"></div></details>
         <details><summary>إرسال إشعار للجميع</summary>
             <form id="broadcast"><input id="message" aria-label="نص الإشعار" required maxlength="500" placeholder="نص الإشعار"><button>إرسال</button></form>
         </details>
@@ -115,6 +123,8 @@
     <script src="config.js"></script>
     <script src="app.js"></script>
     <script src="dashboard.js"></script>
+    <script src="orders.js"></script>
+    <script src="phone.js"></script>
     <script src="catalog.js"></script>
 </body>
 </html>
