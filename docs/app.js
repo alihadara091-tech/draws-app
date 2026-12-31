@@ -374,7 +374,7 @@ $('back-from-admin').addEventListener('click', () => {
 });
 
 async function loadAdminPanel() {
-    await Promise.all([catalog(),loadPendingPayments(),loadAdminDraws()]);
+    await Promise.all([loadAutoState(),catalog(),loadPendingPayments(),loadAdminDraws()]);
 }
 
 async function loadPendingPayments() {
@@ -467,7 +467,63 @@ async function loadPendingPayments() {
     });
 }
 
+let stateRequest = 0;
+async function loadAutoState() {
+    const request = ++stateRequest;
+    const version = generation;
+    const button = $('auto-toggle');
+    const state = $('auto-state');
+    button.disabled = true;
+    button.textContent = 'جارٍ التحقق…';
+    state.textContent = '';
+    const {data: paused, error} = await supabaseClient.rpc('get_auto_draw_paused');
+    if (version !== generation || request !== stateRequest) return;
+    button.disabled = false;
+    if (error || typeof paused !== 'boolean') {
+        state.textContent = 'تعذّر التحقق من حالة السحب التلقائي';
+        button.textContent = 'إعادة المحاولة';
+        button.onclick = loadAutoState;
+        return;
+    }
+    state.textContent = paused ? 'متوقف لجميع السحوبات' : 'يعمل حسب إعداد كل سحب';
+    button.textContent = paused ? 'استئناف السحب التلقائي' : 'إيقاف السحب التلقائي للجميع';
+    button.onclick = async () => {
+        if (!confirm(paused ? 'استئناف الجدولة؟ قد تُجرى السحوبات المستحقة في الدقيقة القادمة.' :
+            'إيقاف التنفيذ التلقائي لجميع السحوبات؟')) return;
+        button.disabled = true;
+        const result = await supabaseClient.rpc('set_auto_draw_paused',{p_paused:!paused});
+        if (version !== generation) return;
+        if (result.error) alert(result.error.message);
+        await loadAutoState();
+    };
+}
+
+function addDrawControl(card, draw) {
+    const enabled = draw.auto_draw_enabled;
+    if (typeof enabled !== 'boolean') return;
+    const button = document.createElement('button');
+    button.className = 'btn-secondary draw-auto';
+    button.textContent = enabled ? 'إيقاف التلقائي لهذا السحب' : 'تفعيل التلقائي لهذا السحب';
+    button.onclick = async () => {
+        if (!confirm(button.textContent + '؟ ' + draw.title +
+            (enabled ? '' : ' • قد يُنفذ السحب المستحق في الدقيقة القادمة إذا كانت الجدولة العامة تعمل.'))) return;
+        button.disabled = true;
+        const version = generation;
+        const {error} = await supabaseClient.rpc('set_draw_auto_enabled',{
+            p_draw_id:draw.id, p_enabled:!enabled
+        });
+        if (version !== generation) return;
+        if (error) alert(error.message);
+        await loadAdminDraws();
+    };
+    addLine(card,enabled ? 'إعداد هذا السحب: مفعّل' : 'إعداد هذا السحب: متوقف');
+    card.append(button);
+}
+
+let adminDrawRequest = 0;
 async function loadAdminDraws() {
+    const request = ++adminDrawRequest;
+    const version = generation;
     const list = $('admin-draws-list');
     list.innerHTML = '';
 
@@ -476,6 +532,7 @@ async function loadAdminDraws() {
         .select('*')
         .order('created_at', { ascending: false });
 
+    if (request !== adminDrawRequest || version !== generation) return;
     if (error) {
         list.textContent = 'خطأ: ' + error.message;
         return;
@@ -499,6 +556,7 @@ async function loadAdminDraws() {
             ${isDrawn ? `<p style="color:#fbbf24">🏆 الفائز: قسيمة #${escapeText(draw.winner_ticket_number || '؟')} - ${escapeText(draw.winner_sender_name || '؟')}</p>` : ''}
             ${canDraw ? `<button class="btn-primary" data-draw="${escapeText(draw.id)}" style="margin-top:8px">إجراء السحب</button>` : ''}
         `;
+        if (canDraw || draw.status === 'draft') addDrawControl(card,draw);
         list.appendChild(card);
     });
 

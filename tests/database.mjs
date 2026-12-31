@@ -86,5 +86,25 @@ assert.equal(Number(pendingOrders.find(o=>o.order_id===id).amount),150);
 await db.query(review);
 await assert.rejects(db.query(review),/pending/);
 assert.equal((await db.query("select * from payments where order_id='"+id+"' and status='confirmed'")).rows.length,3);
+// The local runner has no pg_net. Load the private table definitions only.
+const pushSchema = readFileSync('sql/019_push.sql','utf8');
+await db.exec('reset role;'+pushSchema.slice(pushSchema.indexOf('create schema'),pushSchema.indexOf('create function')));
+await apply('021_auto_controls');
+const scalar = async query => Object.values((await db.query(query)).rows[0])[0];
+assert.equal(await scalar("select count(*)::int from pg_policies where schemaname='public' and (qual ilike '%profiles%' or with_check ilike '%profiles%')"),0);
+assert.equal(await scalar("select count(*)::int from pg_tables where schemaname='draws_private' and rowsecurity"),3);
+await db.exec("set role authenticated;set test.uid='"+id+"'");
+for(const call of ['get_auto_draw_paused()', 'set_auto_draw_paused(true)',"set_draw_auto_enabled('"+id+"',false)"])
+    await assert.rejects(db.query('select '+call),/only admins/);
+await assert.rejects(db.query('select * from draws_private.global_settings'),/permission denied/);
+await db.exec("set test.uid='"+admin+"'");
+assert.equal(await scalar('select get_auto_draw_paused()'),false);
+await db.exec("select set_auto_draw_paused(true);reset role;update draws set draw_date=now() where status='open';select run_due_draws()");
+const activeStatus = "select status from draws where title='سحب تجريبي'";
+assert.equal(await scalar(activeStatus),'open');
+await db.exec("set role authenticated;select set_draw_auto_enabled(id,false) from draws where status='open';select set_auto_draw_paused(false);reset role;select run_due_draws()");
+assert.equal(await scalar(activeStatus),'open');
+await db.exec("set role authenticated;select set_draw_auto_enabled(id,true) from draws where status='open';reset role;select run_due_draws()");
+assert.equal(await scalar(activeStatus),'drawn');
 await db.close();
 console.log('PASS');
