@@ -8,6 +8,9 @@ const supabaseClient = supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_KEY)
 let currentUser = null;
 let currentProfile = null;
 let currentDraw = null;
+let screenVersion = 0;
+let generation = 0;
+let visibleScreen = null;
 
 const $ = (id) => document.getElementById(id);
 const loadingEl = $('loading');
@@ -36,8 +39,14 @@ const ticketStatusLabels = {
 };
 
 function showScreen(el) {
+    screenVersion++;
+    visibleScreen = el;
     [loadingEl, authScreen, drawsScreen, detailScreen, adminScreen, myTicketsScreen].forEach(s => s.classList.add('hidden'));
     el.classList.remove('hidden');
+}
+
+function viewIsCurrent(screen, version, view) {
+    return generation === version && screenVersion === view && visibleScreen === screen;
 }
 
 function showError(msg) {
@@ -95,16 +104,29 @@ authForm.addEventListener('submit', async (e) => {
 });
 
 $('logout-btn').addEventListener('click', async () => {
-    await unsubscribeDevice().catch(()=>{});
-    await supabaseClient.auth.signOut();
-    currentUser = null;
-    currentProfile = null;
-    showScreen(authScreen);
+    const button = $('logout-btn');
+    if (button.disabled) return;
+    button.disabled = true;
+    // Invalidate views immediately, before waiting for network or push cleanup.
+    generation++;
+    showScreen(loadingEl);
+    try {
+        await unsubscribeDevice().catch(()=>{});
+        const {error} = await supabaseClient.auth.signOut();
+        if (error) throw error;
+    } catch (error) {
+        alert('تعذّر تسجيل الخروج. حاول مرة أخرى.');
+    } finally {
+        button.disabled = false;
+        // Re-read the actual session, rather than assuming sign-out succeeded.
+        await init();
+    }
 });
 
 let drawsRequest = 0;
 async function loadDraws() {
     const request = ++drawsRequest;
+    const version = generation, view = screenVersion;
     const list = $('draws-list');
     const empty = $('draws-empty');
     list.innerHTML = '';
@@ -119,7 +141,7 @@ async function loadDraws() {
         .order('created_at', { ascending: false });
 
     const counts = new Map(((await progress).data || []).map(row => [row.draw_id,row.sold]));
-    if (request !== drawsRequest) return;
+    if (request !== drawsRequest || !viewIsCurrent(drawsScreen, version, view)) return;
     if (error) {
         console.error(error);
         empty.textContent = 'خطأ: ' + (error.message || JSON.stringify(error));
@@ -152,6 +174,7 @@ async function loadDraws() {
 
 async function openDrawDetail(drawId) {
     showScreen(detailScreen);
+    const version = generation, view = screenVersion;
     $('draw-title').textContent = 'جاري التحميل...';
     $('draw-detail-content').innerHTML = '';
 
@@ -161,6 +184,7 @@ async function openDrawDetail(drawId) {
         .eq('id', drawId)
         .single();
 
+    if (!viewIsCurrent(detailScreen, version, view)) return;
     if (error) {
         $('draw-detail-content').textContent = 'خطأ: ' + error.message;
         return;
@@ -197,6 +221,9 @@ async function openDrawDetail(drawId) {
 }
 
 function showBuyForm(draw) {
+    // A form instance owns its own idempotency key and pending response.
+    showScreen(detailScreen);
+    const version = generation, view = screenVersion;
     const orderId=crypto.randomUUID();
     $('draw-title').textContent = 'تجربة شراء قسيمة';
     $('draw-detail-content').innerHTML = `
@@ -247,8 +274,10 @@ function showBuyForm(draw) {
             return;
         }
 
-        $('confirm-buy-btn').disabled = true;
-        $('confirm-buy-btn').textContent = 'جاري...';
+        const button = $('confirm-buy-btn');
+        if (button.disabled) return;
+        button.disabled = true;
+        button.textContent = 'جاري...';
 
         try {
             if (!available(draw)) throw new Error('انتهى موعد الشراء');
@@ -256,12 +285,15 @@ function showBuyForm(draw) {
                 p_quantity:qty.valueAsNumber,p_order:orderId,
                 p_draw: draw.id, p_sender: senderName, p_method: method, p_note: note || null
             });
+            if (!viewIsCurrent(detailScreen, version, view)) return;
             if (error) throw error;
+            if (!Array.isArray(items) || !items.length) throw Error('لم يتم تأكيد الطلب. راجع قسائمي قبل إعادة المحاولة.');
             showPaymentInfo(items);
         } catch (err) {
+            if (!viewIsCurrent(detailScreen, version, view)) return;
             alert('خطأ: ' + (err.message || JSON.stringify(err)));
-            $('confirm-buy-btn').disabled = false;
-            $('confirm-buy-btn').textContent = 'إنشاء قسيمة تجريبية';
+            button.disabled = false;
+            button.textContent = 'إنشاء قسيمة تجريبية';
         }
     });
 }
@@ -310,7 +342,11 @@ $('back-from-tickets').addEventListener('click', () => {
     loadDraws();
 });
 
+let ticketsRequest = 0;
 async function loadMyTickets() {
+    if (!currentUser) return;
+    const request = ++ticketsRequest, version = generation, view = screenVersion;
+    const userId = currentUser.id;
     const list = $('my-tickets-list');
     const empty = $('my-tickets-empty');
     list.innerHTML = '';
@@ -323,9 +359,10 @@ async function loadMyTickets() {
             payments(order_id,reference,receipt_url),
             draws!tickets_draw_id_fkey(id, title, status)
         `)
-        .eq('user_id', currentUser.id)
+        .eq('user_id', userId)
         .order('created_at', { ascending: false });
 
+    if (request !== ticketsRequest || !viewIsCurrent(myTicketsScreen, version, view)) return;
     if (error) {
         empty.textContent = 'خطأ: ' + (error.message || JSON.stringify(error));
         empty.classList.remove('hidden');
@@ -364,6 +401,7 @@ async function loadMyTickets() {
 // ============================================
 
 $('open-admin-btn').addEventListener('click', () => {
+    if (currentProfile?.role !== 'admin') return;
     showScreen(adminScreen);
     loadAdminPanel();
 });
@@ -377,7 +415,10 @@ async function loadAdminPanel() {
     await Promise.all([loadAutoState(),catalog(),loadPendingPayments(),loadAdminDraws()]);
 }
 
+let pendingRequest = 0;
 async function loadPendingPayments() {
+    if (currentProfile?.role !== 'admin') return;
+    const request = ++pendingRequest, view = screenVersion;
     const list = $('pending-payments-list');
     const empty = $('pending-payments-empty');
     list.innerHTML = '';
@@ -385,7 +426,7 @@ async function loadPendingPayments() {
 
     const version=generation;
     const {data,error}=await supabaseClient.rpc('pending_orders');
-    if(version!==generation) return;
+    if(request!==pendingRequest || !viewIsCurrent(adminScreen, version, view)) return;
 
     if (error) {
         empty.textContent = 'خطأ: ' + (error.message || JSON.stringify(error));
@@ -598,7 +639,6 @@ function escapeText(value) {
     return span.innerHTML.replaceAll('"', '&quot;');
 }
 
-let generation = 0;
 async function init() {
     const version = ++generation;
     const { data: { session } } = await supabaseClient.auth.getSession();
@@ -644,6 +684,7 @@ async function init() {
 
 supabaseClient.auth.onAuthStateChange((event, session) => {
     if (event === 'SIGNED_OUT' || (event === 'SIGNED_IN' && session?.user.id !== currentUser?.id)) {
+        generation++; // Reject stale responses before the deferred session reload.
         showScreen(loadingEl);
         setTimeout(init, 0);
     }
