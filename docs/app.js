@@ -109,12 +109,14 @@ async function loadDraws() {
     list.innerHTML = '';
     empty.classList.add('hidden');
 
+    const progress = supabaseClient.rpc('draw_progress');
     const { data, error } = await supabaseClient
         .from('draws')
-        .select('id, title, description, ticket_price, max_tickets, draw_date, status, winner_ticket_number, winner_sender_name')
+        .select('products(name,image_url), id, title, description, ticket_price, max_tickets, draw_date, status, winner_ticket_number, winner_sender_name')
         .in('status', ['open', 'closed', 'drawn'])
         .order('created_at', { ascending: false });
 
+    const counts = new Map(((await progress).data || []).map(row => [row.draw_id,row.sold]));
     if (request !== drawsRequest) return;
     if (error) {
         console.error(error);
@@ -136,12 +138,14 @@ async function loadDraws() {
             <h3>${escapeText(draw.title)}</h3>
             <p>${escapeText(draw.description || '')}</p>
             <p>سعر القسيمة: ${escapeText(draw.ticket_price)} ₺</p>
-            <p>الحالة: ${escapeText(draw.status)}</p>
+            <p>الحالة: ${escapeText(labels[draw.status])}</p>
             ${isDrawn ? `<p style="color:#fbbf24">🏆 الفائز: قسيمة #${escapeText(draw.winner_ticket_number || '؟')} - ${escapeText(draw.winner_sender_name || '؟')}</p>` : ''}
         `;
+        decorate(card,draw,counts.get(draw.id));
         card.addEventListener('click', () => openDrawDetail(draw.id));
         list.appendChild(card);
     });
+    countdown();
 }
 
 async function openDrawDetail(drawId) {
@@ -171,9 +175,9 @@ async function openDrawDetail(drawId) {
             <p>${escapeText(data.description || '')}</p>
             <p>سعر القسيمة: ${escapeText(data.ticket_price)} ₺</p>
             <p>الحد الأقصى للقسائم: ${escapeText(data.max_tickets || 'غير محدود')}</p>
-            <p>تاريخ السحب: ${escapeText(data.draw_date || 'غير محدد')}</p>
+            <p>تاريخ السحب: ${escapeText(data.draw_date ? new Date(data.draw_date).toLocaleString("ar") : 'غير محدد')}</p>
             <p>الجائزة: ${escapeText(data.prize_description || 'غير محددة')}</p>
-            <p>الحالة: ${escapeText(data.status)}</p>
+            <p>الحالة: ${escapeText(labels[data.status])}</p>
             ${isDrawn ? `
                 <div class="success-box" style="margin-top:12px">
                     <strong>🏆 الفائز</strong>
@@ -181,7 +185,7 @@ async function openDrawDetail(drawId) {
                     <p>الاسم: ${escapeText(data.winner_sender_name || 'غير محدد')}</p>
                 </div>
             ` : ''}
-            ${canBuy ? `<button id="buy-ticket-btn" class="btn-primary">شراء قسيمة</button>` : ''}
+            ${canBuy ? `<button id="buy-ticket-btn" class="btn-primary">تجربة شراء قسيمة</button>` : ''}
         </div>
     `;
 
@@ -191,7 +195,7 @@ async function openDrawDetail(drawId) {
 }
 
 function showBuyForm(draw) {
-    $('draw-title').textContent = 'شراء قسيمة';
+    $('draw-title').textContent = 'تجربة شراء قسيمة';
     $('draw-detail-content').innerHTML = `
         <div class="card">
             <h3>${escapeText(draw.title)}</h3>
@@ -199,7 +203,7 @@ function showBuyForm(draw) {
 
             <div class="section">
                 <label>اسم المُحوِّل</label>
-                <input type="text" id="sender-name" placeholder="الاسم كما يظهر في التحويل" required>
+                <input type="text" id="sender-name" placeholder="اكتب اسماً تجريبياً" required>
             </div>
 
             <div class="section">
@@ -215,7 +219,7 @@ function showBuyForm(draw) {
                 <textarea id="transfer-note" placeholder="أي ملاحظة للتحويل"></textarea>
             </div>
 
-            <button id="confirm-buy-btn" class="btn-primary">تأكيد الشراء</button>
+            <button id="confirm-buy-btn" class="btn-primary">إنشاء قسيمة تجريبية</button>
             <button id="cancel-buy-btn" class="btn-secondary" style="margin-top:8px;width:100%">إلغاء</button>
         </div>
     `;
@@ -247,14 +251,12 @@ function showBuyForm(draw) {
         } catch (err) {
             alert('خطأ: ' + (err.message || JSON.stringify(err)));
             $('confirm-buy-btn').disabled = false;
-            $('confirm-buy-btn').textContent = 'تأكيد الشراء';
+            $('confirm-buy-btn').textContent = 'إنشاء قسيمة تجريبية';
         }
     });
 }
 
 function showPaymentInfo(draw, ticket, reference, method) {
-    const info = cfg.PAYMENT_INFO || {};
-    const isKolay = method === 'kolay_adres';
 
     $('draw-detail-content').innerHTML = `
         <div class="card">
@@ -266,15 +268,10 @@ function showPaymentInfo(draw, ticket, reference, method) {
 
             <div class="info-box">
                 <strong>معلومات الدفع</strong>
-                ${isKolay
-                    ? `<p>Kolay Adres: ${escapeText(info.kolay_adres || 'غير محدد')}</p>`
-                    : `<p>IBAN: ${escapeText(info.iban || 'غير محدد')}</p>`
-                }
-                <p>اسم صاحب الحساب: ${escapeText(info.account_name || 'غير محدد')}</p>
+                <p>التجربة فقط. لا ترسل أي مبالغ.</p>
                 <p>المبلغ: ${escapeText(draw.ticket_price)} ₺</p>
             </div>
 
-            <p style="margin-top:12px">قم بالتحويل ثم احفظ المرجع أعلاه. سنراجع الدفع قريباً.</p>
 
             <button id="back-after-buy" class="btn-secondary" style="margin-top:12px;width:100%">رجوع للسحوبات</button>
         </div>
@@ -310,7 +307,7 @@ async function loadMyTickets() {
         .from('tickets')
         .select(`
             id, ticket_number, status, price, payment_reference, created_at,
-            draws(id, title, status)
+            draws!tickets_draw_id_fkey(id, title, status)
         `)
         .eq('user_id', currentUser.id)
         .order('created_at', { ascending: false });
@@ -356,8 +353,7 @@ $('back-from-admin').addEventListener('click', () => {
 });
 
 async function loadAdminPanel() {
-    await loadPendingPayments();
-    await loadAdminDraws();
+    await Promise.all([catalog(),loadPendingPayments(),loadAdminDraws()]);
 }
 
 async function loadPendingPayments() {
@@ -468,6 +464,7 @@ async function loadAdminDraws() {
         return;
     }
 
+    drawOptions(data || []);
     if (!data || data.length === 0) {
         list.innerHTML = '<p class="empty">لا توجد سحوبات</p>';
         return;
@@ -480,7 +477,7 @@ async function loadAdminDraws() {
         const isDrawn = draw.status === 'drawn';
         card.innerHTML = `
             <h3>${escapeText(draw.title)}</h3>
-            <p>الحالة: ${escapeText(draw.status)}</p>
+            <p>الحالة: ${escapeText(labels[draw.status])}</p>
             <p>سعر القسيمة: ${escapeText(draw.ticket_price)} ₺</p>
             ${isDrawn ? `<p style="color:#fbbf24">🏆 الفائز: قسيمة #${escapeText(draw.winner_ticket_number || '؟')} - ${escapeText(draw.winner_sender_name || '؟')}</p>` : ''}
             ${canDraw ? `<button class="btn-primary" data-draw="${escapeText(draw.id)}" style="margin-top:8px">إجراء السحب</button>` : ''}
@@ -507,7 +504,7 @@ async function loadAdminDraws() {
                 return;
             }
 
-            alert('تم اختيار الفائز! رقم القسيمة الفائزة: ' + winnerId);
+            alert('تم اختيار الفائز. يظهر رقم القسيمة في بطاقة السحب.');
             await loadAdminDraws();
         });
     });
@@ -572,5 +569,3 @@ supabaseClient.auth.onAuthStateChange((event, session) => {
         setTimeout(init, 0);
     }
 });
-
-init();

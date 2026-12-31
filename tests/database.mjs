@@ -22,7 +22,7 @@ insert into draws(id,product_id,title,status,max_tickets,ticket_price) values('$
 `);
 for(const file of ['004_tickets','005_payments','006_audit_log','007_rls_helpers','008_rpc_functions','010_winner_display','011_fix_admin_policies']) await apply(file);
 await db.exec('grant select,insert,update on all tables in schema public to authenticated');
-for(const file of ['012_dashboard','013_purchase','014_settlement']) await apply(file);
+for(const file of ['012_dashboard','013_purchase','014_settlement','015_access','016_manage']) await apply(file);
 const buy = "select * from buy_ticket('"+id+"','Ali','iban',null)";
 const draw = "select draw_winner('"+id+"')";
 await db.exec("set role authenticated; set test.uid='"+id+"'");
@@ -64,5 +64,7 @@ assert.equal(await status(),'open');
 await db.exec("select reject_payment(id) from payments where status='pending'; select run_due_draws()");
 assert.equal(await status(),'drawn');
 await apply('dev/009_seed_dev');
+await db.exec("set role authenticated; select manage_draw(id,'open',title,ticket_price,max_tickets,draw_date,prize_description) from draws where status='draft'");
+assert.equal((await db.query("select * from draws where status='open'")).rows.length,1);
 await db.close();
 console.log('PASS');

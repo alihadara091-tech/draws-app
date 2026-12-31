@@ -1,0 +1,29 @@
+import pathlib
+from playwright.sync_api import sync_playwright
+with sync_playwright() as p:
+ b=p.chromium.launch(executable_path='/usr/bin/chromium',args=['--no-sandbox'])
+ t=b.new_page(viewport={'width':360,'height':780})
+ t.set_default_timeout(4000)
+ t.on('pageerror',lambda e: print('ERROR',e))
+ t.route('https://cdn.jsdelivr.net/**',lambda route:route.fulfill(content_type='application/javascript',body="""
+ const draw={id:'abc',title:'sample',status:'open',ticket_price:50,max_tickets:50,product_id:'xyz'};
+ window.supabase={createClient:()=>({
+ auth:{onAuthStateChange(){},getSession:async()=>({data:{session:{user:{id:'admin'}}}})},
+ rpc:(name)=>({data:name==='draw_progress'?[{draw_id:'abc',sold:2}]:[],single:()=>({data:{ticket_number:123,payment_reference:'ref'}})}),
+ from:n=>({select(){return this},eq(){return this},in(){return this},single(){return {data:n==='profiles'?{role:'admin'}:draw}},order(){return {data:n==='draws'?[draw]:n==='products'?[{id:'xyz',name:'test'}]:[]}}})
+ })};
+ """))
+ t.goto('http://127.0.0.1:8080/')
+ print(t.locator("body").inner_text())
+ t.click('#draws-list .card')
+ t.click('#buy-ticket-btn')
+ t.fill('#sender-name','demo')
+ t.click('#confirm-buy-btn')
+ t.click('#back-after-buy')
+ t.click('#open-admin-btn')
+ t.locator('#admin-screen summary').nth(1).click()
+ t.select_option('#draw-id','abc')
+ assert t.input_value('#price')=='50'
+ assert t.evaluate('document.documentElement.scrollWidth<=360')
+ print('UI PASS')
+ b.close()

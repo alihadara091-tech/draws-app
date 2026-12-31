@@ -8,13 +8,15 @@
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
+    <aside>نسخة تجريبية · لا ترسل أي تحويل بنكي</aside>
     <div id="loading" class="screen">
         <div class="spinner"></div>
         <p>جاري التحميل...</p>
     </div>
 
     <div id="auth-screen" class="screen hidden">
-        <h1>تطبيق السحوبات</h1>
+        <svg width="72" height="60" viewBox="0 0 80 60" aria-hidden="true"><g transform="rotate(-12 40 30)" fill="#f5cb74"><path d="M5 9H75V23a7 7 0 0 0 0 14V51H5V37a7 7 0 0 0 0-14Z"/><path stroke="#132237" stroke-dasharray="4 3" d="M55 10V51"/><path fill="#132237" d="M31 15L35 25L46 26L38 33L40 44L31 38L21 44L23 33L15 26L26 25Z"/></g></svg>
+        <h1>قسائم وسحوبات</h1>
         <p class="subtitle">سجّل دخولك للمتابعة</p>
         <form id="auth-form">
             <input type="email" id="email" placeholder="البريد الإلكتروني" required>
@@ -30,7 +32,7 @@
 
     <div id="draws-screen" class="screen hidden">
         <header class="app-header">
-            <h2>السحوبات المتاحة</h2>
+            <h2>السحوبات والنتائج</h2>
             <div class="header-buttons">
                 <button id="open-tickets-btn" class="btn-secondary">قسائمي</button>
                 <button id="open-admin-btn" class="btn-secondary hidden">لوحة المدير</button>
@@ -65,6 +67,30 @@
             <h2>لوحة المدير</h2>
         </header>
 
+        <details><summary>إدارة المنتجات</summary>
+            <form id="product-form">
+                <label>المنتج<select id="product-id"></select></label>
+                <label>الاسم<input id="name" required pattern=".*\S.*"></label>
+                <label>الوصف<input id="description-product"></label>
+                <label>رابط الصورة<input id="image-url" type="url" pattern="https://.+" dir="ltr"></label>
+                <label><input type="checkbox" id="active" checked> منتج نشط</label>
+                <button>حفظ المنتج</button>
+            </form>
+        </details>
+        <details><summary>إدارة السحوبات</summary>
+            <form id="draw-form">
+                <label>السحب<select id="draw-id"></select></label>
+                <label>المنتج<select id="linked" required></select></label>
+                <label>عنوان السحب<input id="title" required pattern=".*\S.*"></label>
+                <label>الجائزة<input id="prize"></label>
+                <label>سعر القسيمة بالليرة<input id="price" type="number" min="5" max="200" step="0.01" required></label>
+                <label>عدد القسائم (اختياري)<input id="capacity" type="number" min="1"></label>
+                <label>الموعد بتوقيت جهازك<input id="deadline" type="datetime-local"></label>
+                <label>الحالة<select id="state"><option value="draft">مسودة</option><option value="open">مفتوح</option><option value="closed">مغلق</option><option value="cancelled">ملغى</option></select></label>
+                <p>يُحفظ السحب الجديد كمسودة. اختره بعد الحفظ لفتحه. بعد أول حجز يمكنك فتح السحب أو إغلاقه فقط.</p>
+                <button>حفظ السحب</button>
+            </form>
+        </details>
         <details><summary>إرسال إشعار للجميع</summary>
             <form id="broadcast"><input id="message" aria-label="نص الإشعار" required maxlength="500" placeholder="نص الإشعار"><button>إرسال</button></form>
         </details>
@@ -89,5 +115,6 @@
     <script src="config.js"></script>
     <script src="app.js"></script>
     <script src="dashboard.js"></script>
+    <script src="catalog.js"></script>
 </body>
 </html>

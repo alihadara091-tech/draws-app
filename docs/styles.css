@@ -133,3 +133,13 @@ details p, details form { margin-top:12px }
 button:not(.btn-secondary) { background:#5eead4; color:#062c33; font-weight:700 }
 button:not(.btn-secondary):hover { background:#99f6e4 }
 :focus-visible { outline:3px solid #fbbf24; outline-offset:3px }
+body { background:radial-gradient(ellipse at top right,#243858,transparent 65%),#080f20 }
+aside { text-align:center; color:#f4ce89; font-size:14px }
+#auth-screen { text-align:center; box-shadow:0 20px 60px #0004 }
+summary,time,.toggle-auth a { color:#f5cb74 }
+button:not(.btn-secondary),button:not(.btn-secondary):hover { background:#f5cb74; color:#122138 }
+input[type=checkbox] { width:auto }
+.card img { width:100%; max-height:240px; object-fit:contain; border-radius:12px }
+progress { width:100%; accent-color:#f5cb74; margin-top:10px }
+.card[role=button] { border-inline-start:3px solid #eec774 }
+form button { margin-top:12px }
