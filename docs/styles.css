@@ -159,3 +159,8 @@ input[type=file] { padding:8px; font-size:14px }
 #auto-panel p { font-size:14px; color:#c0d0e4 }
 #auto-panel #auto-state { color:#f5cb74; font-weight:700; margin:6px 0 }
 #auto-toggle,.draw-auto { margin:12px 0 0; width:100% }
+
+#payment-panel { padding:18px; margin-bottom:16px; border:1px solid #7b6647; border-radius:18px; background:#132237 }
+#payment-panel p { font-size:14px; color:#c0d0e4 }
+#payment-state { color:#f5cb74; font-weight:700 }
+.bank-destination { overflow-wrap:anywhere; direction:ltr; font-weight:bold; user-select:all }
