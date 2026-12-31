@@ -11,7 +11,7 @@
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
-    <aside>نسخة تجريبية · لا ترسل أي تحويل بنكي</aside>
+    <aside>تحقق من نوع السحب · لا ترسل أي تحويل لسحب تجريبي</aside>
     <button class="btn-secondary" hidden id="install">تثبيت التطبيق</button>
     <div id="loading" class="screen">
         <div class="spinner"></div>
@@ -79,6 +79,19 @@
             <button id="auto-toggle" disabled>جارٍ التحقق…</button>
         </section>
 
+        <section id="payment-panel" aria-labelledby="payment-heading">
+            <h3 id="payment-heading">إعدادات التحويل البنكي</h3>
+            <p id="payment-state" role="status">جارٍ التحقق…</p>
+            <form id="payment-settings-form" hidden>
+                <label>الطريقة المتاحة<select id="payment-kind"><option value="iban">IBAN</option><option value="kolay_adres">Kolay Adres</option></select></label>
+                <label>اسم صاحب الحساب<input id="payment-recipient" required maxlength="160" autocomplete="off"></label>
+                <label>بيانات التحويل<input id="payment-destination" required maxlength="160" dir="ltr" autocomplete="off"></label>
+                <label>مرجع التصريح<input id="payment-permit" maxlength="160" autocomplete="off"></label>
+                <label><input type="checkbox" id="payment-enabled"> السماح بإنشاء طلبات حقيقية في السحوبات المفعّلة</label>
+                <p>لا يتغير حساب التحويل للطلبات السابقة. لا يتم التحقق من وصول المبالغ تلقائياً.</p>
+                <button>حفظ إعدادات التحويل</button>
+            </form>
+        </section>
         <details><summary>إدارة المنتجات</summary>
             <form id="product-form">
                 <label>المنتج<select id="product-id"></select></label>
@@ -132,6 +145,7 @@
     <script src="dashboard.js"></script>
     <script src="orders.js"></script>
     <script src="phone.js"></script>
+    <script src="payments.js"></script>
     <script src="catalog.js"></script>
 </body>
 </html>

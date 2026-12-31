@@ -8,6 +8,9 @@ const supabaseClient = supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_KEY)
 let currentUser = null;
 let currentProfile = null;
 let currentDraw = null;
+let screenVersion = 0;
+let generation = 0;
+let visibleScreen = null;
 
 const $ = (id) => document.getElementById(id);
 const loadingEl = $('loading');
@@ -36,8 +39,14 @@ const ticketStatusLabels = {
 };
 
 function showScreen(el) {
+    screenVersion++;
+    visibleScreen = el;
     [loadingEl, authScreen, drawsScreen, detailScreen, adminScreen, myTicketsScreen].forEach(s => s.classList.add('hidden'));
     el.classList.remove('hidden');
+}
+
+function viewIsCurrent(screen, version, view) {
+    return generation === version && screenVersion === view && visibleScreen === screen;
 }
 
 function showError(msg) {
@@ -95,16 +104,29 @@ authForm.addEventListener('submit', async (e) => {
 });
 
 $('logout-btn').addEventListener('click', async () => {
-    await unsubscribeDevice().catch(()=>{});
-    await supabaseClient.auth.signOut();
-    currentUser = null;
-    currentProfile = null;
-    showScreen(authScreen);
+    const button = $('logout-btn');
+    if (button.disabled) return;
+    button.disabled = true;
+    // Invalidate views immediately, before waiting for network or push cleanup.
+    generation++;
+    showScreen(loadingEl);
+    try {
+        await unsubscribeDevice().catch(()=>{});
+        const {error} = await supabaseClient.auth.signOut();
+        if (error) throw error;
+    } catch (error) {
+        alert('تعذّر تسجيل الخروج. حاول مرة أخرى.');
+    } finally {
+        button.disabled = false;
+        // Re-read the actual session, rather than assuming sign-out succeeded.
+        await init();
+    }
 });
 
 let drawsRequest = 0;
 async function loadDraws() {
     const request = ++drawsRequest;
+    const version = generation, view = screenVersion;
     const list = $('draws-list');
     const empty = $('draws-empty');
     list.innerHTML = '';
@@ -114,12 +136,12 @@ async function loadDraws() {
     const progress = supabaseClient.rpc('draw_progress');
     const { data, error } = await supabaseClient
         .from('draws')
-        .select('products(name,image_url), id, title, description, ticket_price, max_tickets, draw_date, status, winner_ticket_number, winner_sender_name')
+        .select('products(name,image_url), id, title, description, ticket_price, max_tickets, draw_date, status, winner_ticket_number, winner_sender_name, payment_mode')
         .in('status', $('winners').getAttribute('aria-pressed')==='true' ? ['drawn'] : ['open', 'closed', 'drawn'])
         .order('created_at', { ascending: false });
 
     const counts = new Map(((await progress).data || []).map(row => [row.draw_id,row.sold]));
-    if (request !== drawsRequest) return;
+    if (request !== drawsRequest || !viewIsCurrent(drawsScreen, version, view)) return;
     if (error) {
         console.error(error);
         empty.textContent = 'خطأ: ' + (error.message || JSON.stringify(error));
@@ -141,6 +163,7 @@ async function loadDraws() {
             <p>${escapeText(draw.description || '')}</p>
             <p>سعر القسيمة: ${escapeText(draw.ticket_price)} ₺</p>
             <p>الحالة: ${escapeText(labels[draw.status])}</p>
+            <p>${draw.payment_mode==='live'?'سحب حقيقي':'سحب تجريبي'}</p>
             ${isDrawn ? `<p style="color:#fbbf24">🏆 الفائز: قسيمة #${escapeText(draw.winner_ticket_number || '؟')} - ${escapeText(draw.winner_sender_name || '؟')}</p>` : ''}
         `;
         decorate(card,draw,counts.get(draw.id));
@@ -152,6 +175,7 @@ async function loadDraws() {
 
 async function openDrawDetail(drawId) {
     showScreen(detailScreen);
+    const version = generation, view = screenVersion;
     $('draw-title').textContent = 'جاري التحميل...';
     $('draw-detail-content').innerHTML = '';
 
@@ -161,12 +185,14 @@ async function openDrawDetail(drawId) {
         .eq('id', drawId)
         .single();
 
+    if (!viewIsCurrent(detailScreen, version, view)) return;
     if (error) {
         $('draw-detail-content').textContent = 'خطأ: ' + error.message;
         return;
     }
 
     currentDraw = data;
+    const live = data.payment_mode === 'live';
     const canBuy = available(data);
     const isDrawn = data.status === 'drawn';
 
@@ -187,7 +213,8 @@ async function openDrawDetail(drawId) {
                     <p>الاسم: ${escapeText(data.winner_sender_name || 'غير محدد')}</p>
                 </div>
             ` : ''}
-            ${canBuy ? `<button id="buy-ticket-btn" class="btn-primary">تجربة شراء قسيمة</button>` : ''}
+            <p>${live?'سحب حقيقي بفائز واحد':'سحب تجريبي · دون تحويلات حقيقية'}</p>
+            ${canBuy ? `<button id="buy-ticket-btn" class="btn-primary">${live?'إنشاء طلب قسيمة':'تجربة شراء قسيمة'}</button>` : ''}
         </div>
     `;
 
@@ -196,9 +223,23 @@ async function openDrawDetail(drawId) {
     }
 }
 
-function showBuyForm(draw) {
+async function showBuyForm(draw) {
+    // A form instance owns its own idempotency key and pending response.
+    showScreen(detailScreen);
+    const version = generation, view = screenVersion;
     const orderId=crypto.randomUUID();
-    $('draw-title').textContent = 'تجربة شراء قسيمة';
+    const live = draw.payment_mode === 'live';
+    let option = null;
+    if(live) {
+        $('draw-detail-content').textContent='جارٍ التحقق من طريقة التحويل…';
+        const {data,error}=await supabaseClient.rpc('get_draw_payment_option',{p_draw:draw.id});
+        if(!viewIsCurrent(detailScreen,version,view)) return;
+        if(error || data?.mode!=='live' || data?.enabled!==true || !['iban','kolay_adres'].includes(data.method)) {
+            $('draw-detail-content').textContent='استقبال الطلبات الحقيقية غير متاح حالياً.'; return;
+        }
+        option=data;
+    }
+    $('draw-title').textContent = live ? 'إنشاء طلب قسيمة' : 'تجربة شراء قسيمة';
     $('draw-detail-content').innerHTML = `
         <div class="card">
             <h3>${escapeText(draw.title)}</h3>
@@ -208,14 +249,13 @@ function showBuyForm(draw) {
                 <label>عدد القسائم<input id="quantity" type="number" min="1" max="20" step="1" required value="1"></label>
                 <p id="total" aria-live="polite"></p>
                 <label>اسم المُحوِّل</label>
-                <input type="text" id="sender-name" placeholder="اكتب اسماً تجريبياً" required>
+                <input type="text" id="sender-name" placeholder="${live?'الاسم المطابق للتحويل':'اكتب اسماً تجريبياً'}" maxlength="160" required>
             </div>
 
             <div class="section">
                 <label>طريقة الدفع</label>
                 <select id="payment-method">
-                    <option value="kolay_adres">Kolay Adres</option>
-                    <option value="iban">IBAN</option>
+                    ${live?`<option value="${escapeText(option.method)}">${methodName(option.method)}</option>`:'<option value="kolay_adres">Kolay Adres</option><option value="iban">IBAN</option>'}
                 </select>
             </div>
 
@@ -224,7 +264,8 @@ function showBuyForm(draw) {
                 <textarea id="transfer-note" placeholder="أي ملاحظة للتحويل"></textarea>
             </div>
 
-            <button id="confirm-buy-btn" class="btn-primary">إنشاء قسيمة تجريبية</button>
+            ${live?`<p>يدفع المشاركون مقابل فرصة الفوز بجائزة واحدة؛ لا يحصل جميع المشاركين على جائزة.</p><p>مرجع التصريح: ${escapeText(option.permit_reference)}</p>`:''}
+            <button id="confirm-buy-btn" class="btn-primary">${live?'تسجيل الطلب':'إنشاء قسيمة تجريبية'}</button>
             <button id="cancel-buy-btn" class="btn-secondary" style="margin-top:8px;width:100%">إلغاء</button>
         </div>
     `;
@@ -247,26 +288,37 @@ function showBuyForm(draw) {
             return;
         }
 
-        $('confirm-buy-btn').disabled = true;
-        $('confirm-buy-btn').textContent = 'جاري...';
+        const button = $('confirm-buy-btn');
+        if (button.disabled) return;
+        button.disabled = true;
+        button.textContent = 'جاري...';
 
         try {
             if (!available(draw)) throw new Error('انتهى موعد الشراء');
-            const {data: items, error} = await supabaseClient.rpc('buy_order', {
+            const {data: items, error} = await supabaseClient.rpc(live?'buy_order_live':'buy_order', {
                 p_quantity:qty.valueAsNumber,p_order:orderId,
                 p_draw: draw.id, p_sender: senderName, p_method: method, p_note: note || null
             });
+            if (!viewIsCurrent(detailScreen, version, view)) return;
             if (error) throw error;
-            showPaymentInfo(items);
+            if (!Array.isArray(items) || !items.length) throw Error('لم يتم تأكيد الطلب. راجع قسائمي قبل إعادة المحاولة.');
+            let details={mode:'demo'};
+            if(live) {
+                try { details=await orderPaymentDetails(orderId); }
+                catch { details={mode:'unavailable'}; }
+                if(!viewIsCurrent(detailScreen,version,view)) return;
+            }
+            showPaymentInfo(items,details);
         } catch (err) {
+            if (!viewIsCurrent(detailScreen, version, view)) return;
             alert('خطأ: ' + (err.message || JSON.stringify(err)));
-            $('confirm-buy-btn').disabled = false;
-            $('confirm-buy-btn').textContent = 'إنشاء قسيمة تجريبية';
+            button.disabled = false;
+            button.textContent = live?'تسجيل الطلب':'إنشاء قسيمة تجريبية';
         }
     });
 }
 
-function showPaymentInfo(items) {
+function showPaymentInfo(items,details={mode:'demo'}) {
     const reference=items[0].reference;
     const total=items.reduce((sum,item)=>sum+Math.round(item.price*100),0)/100;
     $('draw-detail-content').innerHTML = `
@@ -277,9 +329,9 @@ function showPaymentInfo(items) {
                 <p>المرجع: <strong>${escapeText(reference)}</strong></p>
             </div>
 
-            <div class="info-box">
+            <div class="info-box" id="order-payment-info">
                 <strong>معلومات الدفع</strong>
-                <p>التجربة فقط. لا ترسل أي مبالغ.</p>
+                ${details.mode==='demo'?'<p>التجربة فقط. لا ترسل أي مبالغ.</p>':details.mode==='unavailable'?'<p>تم تسجيل الطلب. بيانات التحويل غير متاحة الآن؛ راجع قسائمي قبل التحويل.</p>':''}
                 <p>الإجمالي: ${currency.format(total)}</p>
             </div>
 
@@ -289,6 +341,7 @@ function showPaymentInfo(items) {
         </div>
     `;
 
+    if(details.mode==='live') appendPaymentDestination($('order-payment-info'),details,reference);
     $('receipt-go').onclick=()=>$('open-tickets-btn').click();
     $('back-after-buy').addEventListener('click', () => {
         showScreen(drawsScreen);
@@ -310,7 +363,11 @@ $('back-from-tickets').addEventListener('click', () => {
     loadDraws();
 });
 
+let ticketsRequest = 0;
 async function loadMyTickets() {
+    if (!currentUser) return;
+    const request = ++ticketsRequest, version = generation, view = screenVersion;
+    const userId = currentUser.id;
     const list = $('my-tickets-list');
     const empty = $('my-tickets-empty');
     list.innerHTML = '';
@@ -321,11 +378,12 @@ async function loadMyTickets() {
         .select(`
             id, ticket_number, status, price, payment_reference, created_at,
             payments(order_id,reference,receipt_url),
-            draws!tickets_draw_id_fkey(id, title, status)
+            draws!tickets_draw_id_fkey(id, title, status, payment_mode)
         `)
-        .eq('user_id', currentUser.id)
+        .eq('user_id', userId)
         .order('created_at', { ascending: false });
 
+    if (request !== ticketsRequest || !viewIsCurrent(myTicketsScreen, version, view)) return;
     if (error) {
         empty.textContent = 'خطأ: ' + (error.message || JSON.stringify(error));
         empty.classList.remove('hidden');
@@ -347,13 +405,27 @@ async function loadMyTickets() {
         card.innerHTML = `
             <h3>قسيمة #${escapeText(ticket.ticket_number)}</h3>
             <p>السحب: ${escapeText(draw.title || 'غير محدد')}</p>
+            <p>${draw.payment_mode==='live'?'قسيمة حقيقية':'قسيمة تجريبية'}</p>
             <p>السعر: ${escapeText(ticket.price)} ₺</p>
             <p>الحالة: ${escapeText(ticketStatusLabels[ticket.status] || ticket.status)}</p>
             ${ticket.payment_reference ? `<p>المرجع: ${escapeText(ticket.payment_reference)}</p>` : ''}
         `;
         if(payment && !shown.has(payment.order_id)) {
             shown.add(payment.order_id);
-            receipt(card,payment,ticket.status==='pending_payment');
+            const live = draw.payment_mode==='live';
+            if(live && ticket.status==='pending_payment') {
+                const total=data.filter(t=>t.payments?.[0]?.order_id===payment.order_id).reduce((sum,t)=>sum+Math.round(Number(t.price)*100),0)/100;
+                addLine(card,'إجمالي الطلب: '+currency.format(total));
+                action(card,'عرض بيانات التحويل',async()=>{
+                    const details=await orderPaymentDetails(payment.order_id);
+                    if(!viewIsCurrent(myTicketsScreen,version,view)) return;
+                    const existing=card.querySelector('.saved-payment-info');
+                    if(existing) existing.remove();
+                    const info=document.createElement('div'); info.className='saved-payment-info';
+                    appendPaymentDestination(info,details,payment.reference); card.append(info);
+                });
+            }
+            receipt(card,payment,ticket.status==='pending_payment',live);
         }
         list.appendChild(card);
     });
@@ -364,6 +436,7 @@ async function loadMyTickets() {
 // ============================================
 
 $('open-admin-btn').addEventListener('click', () => {
+    if (currentProfile?.role !== 'admin') return;
     showScreen(adminScreen);
     loadAdminPanel();
 });
@@ -374,18 +447,21 @@ $('back-from-admin').addEventListener('click', () => {
 });
 
 async function loadAdminPanel() {
-    await Promise.all([loadAutoState(),catalog(),loadPendingPayments(),loadAdminDraws()]);
+    await Promise.all([loadAutoState(),loadPaymentSettings(),catalog(),loadPendingPayments(),loadAdminDraws()]);
 }
 
+let pendingRequest = 0;
 async function loadPendingPayments() {
+    if (currentProfile?.role !== 'admin') return;
+    const request = ++pendingRequest, view = screenVersion;
     const list = $('pending-payments-list');
     const empty = $('pending-payments-empty');
     list.innerHTML = '';
     empty.classList.add('hidden');
 
     const version=generation;
-    const {data,error}=await supabaseClient.rpc('pending_orders');
-    if(version!==generation) return;
+    const {data,error}=await supabaseClient.rpc('pending_orders_with_mode');
+    if(request!==pendingRequest || !viewIsCurrent(adminScreen, version, view)) return;
 
     if (error) {
         empty.textContent = 'خطأ: ' + (error.message || JSON.stringify(error));
@@ -403,6 +479,7 @@ async function loadPendingPayments() {
         card.className = 'card';
         card.innerHTML = `
             <h3>دفعة #${escapeText(payment.order_id.slice(0, 8))}</h3>
+            <p>${payment.payment_mode==='live'?'طلب حقيقي':'طلب تجريبي'}</p>
             <p>المبلغ: ${escapeText(payment.amount)} ${escapeText(payment.currency)}</p>
             <p>الطريقة: ${escapeText(payment.method)}</p>
             <p>المرجع: ${escapeText(payment.reference || 'غير محدد')}</p>
@@ -423,7 +500,7 @@ async function loadPendingPayments() {
             btn.disabled = true;
             btn.textContent = '...';
             const paymentId = btn.dataset.payment;
-            if(!confirm('تأكيد إجمالي الطلب وكل قسائمه؟')) { btn.disabled=false; btn.textContent='تأكيد'; return; }
+            if(!confirm('إذا كان الطلب حقيقياً، تأكد من وصول التحويل المصرفي فعلاً. تأكيد إجمالي الطلب وكل قسائمه؟')) { btn.disabled=false; btn.textContent='تأكيد'; return; }
 
             const { error } = await supabaseClient.rpc('review_order', {
                 p_order: paymentId,p_confirm:true,p_reason:null
@@ -557,6 +634,7 @@ async function loadAdminDraws() {
             ${canDraw ? `<button class="btn-primary" data-draw="${escapeText(draw.id)}" style="margin-top:8px">إجراء السحب</button>` : ''}
         `;
         if (canDraw || draw.status === 'draft') addDrawControl(card,draw);
+        addPaymentModeControl(card,draw);
         list.appendChild(card);
     });
 
@@ -598,7 +676,6 @@ function escapeText(value) {
     return span.innerHTML.replaceAll('"', '&quot;');
 }
 
-let generation = 0;
 async function init() {
     const version = ++generation;
     const { data: { session } } = await supabaseClient.auth.getSession();
@@ -607,6 +684,8 @@ async function init() {
     currentUser = null;
     $('open-admin-btn').classList.add('hidden');
     for (const id of ['profiles','audit_log','messages','totals','cost-draw','pending-payments-list','admin-draws-list','my-tickets-list','draw-detail-content']) $(id).replaceChildren();
+    $('payment-settings-form').reset();
+    $('payment-settings-form').hidden = true;
     $('expense').hidden = true;
     $('report').open = $('inbox').open = false;
     authForm.reset();
@@ -644,6 +723,7 @@ async function init() {
 
 supabaseClient.auth.onAuthStateChange((event, session) => {
     if (event === 'SIGNED_OUT' || (event === 'SIGNED_IN' && session?.user.id !== currentUser?.id)) {
+        generation++; // Reject stale responses before the deferred session reload.
         showScreen(loadingEl);
         setTimeout(init, 0);
     }

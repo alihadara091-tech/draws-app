@@ -24,7 +24,7 @@ function action(parent,text,run) {
     };
     parent.append(button);
 }
-function receipt(card,payment,editable) {
+function receipt(card,payment,editable,live=false) {
     if (payment.receipt_url) {
         action(card,'عرض الإيصال',async()=>{
             const {data,error}=await supabaseClient.storage.from('draw-receipts').download(payment.receipt_url);
@@ -36,7 +36,7 @@ function receipt(card,payment,editable) {
             card.append(img);
         });
     } else if(editable) {
-        addLine(card,'استخدم صورة تجريبية فقط، دون بيانات مصرفية.');
+        addLine(card,live?'أرفق إيصال التحويل الخاص بهذا الطلب فقط.':'استخدم صورة تجريبية فقط، دون بيانات مصرفية.');
         const input=document.createElement('input');
         input.type='file';
         input.accept='image/*';
